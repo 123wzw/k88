@@ -1,0 +1,769 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>管线爆管分析系统</title>
+    <script src="https://cesium.com/downloads/cesiumjs/releases/1.114/Cesium.js"></script>
+    <link href="https://cesium.com/downloads/cesiumjs/releases/1.114/Widgets/widgets.css" rel="stylesheet">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        html, body {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif;
+        }
+
+        #cesiumContainer {
+            width: 100%;
+            height: 100%;
+        }
+
+        .cesium-viewer-bottom { display: none !important; }
+
+        #headerBar {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 48px;
+            background: linear-gradient(135deg, #1a2a6c, #b21f1f, #fdbb2d);
+            background-size: 200% 200%;
+            animation: gradientShift 8s ease infinite;
+            display: flex;
+            align-items: center;
+            padding: 0 20px;
+            z-index: 999;
+            box-shadow: 0 2px 12px rgba(0,0,0,0.3);
+        }
+
+        @keyframes gradientShift {
+            0% { background-position: 0% 50%; }
+            50% { background-position: 100% 50%; }
+            100% { background-position: 0% 50%; }
+        }
+
+        #headerBar h1 {
+            color: #fff;
+            font-size: 18px;
+            font-weight: 600;
+            letter-spacing: 2px;
+        }
+
+        #headerBar .header-badge {
+            margin-left: 12px;
+            background: rgba(255,255,255,0.2);
+            padding: 2px 10px;
+            border-radius: 12px;
+            font-size: 12px;
+            color: #fff;
+        }
+
+        #statusBar {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            height: 32px;
+            background: rgba(20, 30, 50, 0.9);
+            color: #00e5ff;
+            display: flex;
+            align-items: center;
+            padding: 0 16px;
+            font-size: 13px;
+            z-index: 999;
+            border-top: 1px solid rgba(0, 229, 255, 0.3);
+        }
+
+        #statusBar::before {
+            content: '';
+            display: inline-block;
+            width: 8px;
+            height: 8px;
+            background: #00e5ff;
+            border-radius: 50%;
+            margin-right: 8px;
+            animation: pulse 2s ease-in-out infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.3; }
+        }
+
+        #analysisPanel {
+            position: absolute;
+            top: 60px;
+            right: 16px;
+            width: 360px;
+            max-height: calc(100vh - 110px);
+            background: rgba(15, 25, 45, 0.95);
+            border: 1px solid rgba(0, 229, 255, 0.3);
+            border-radius: 8px;
+            z-index: 998;
+            overflow-y: auto;
+            transform: translateX(400px);
+            transition: transform 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+        }
+
+        #analysisPanel.visible {
+            transform: translateX(0);
+        }
+
+        #analysisPanel::-webkit-scrollbar {
+            width: 4px;
+        }
+
+        #analysisPanel::-webkit-scrollbar-thumb {
+            background: rgba(0, 229, 255, 0.3);
+            border-radius: 2px;
+        }
+
+        .panel-header {
+            padding: 14px 16px;
+            background: rgba(0, 229, 255, 0.1);
+            border-bottom: 1px solid rgba(0, 229, 255, 0.2);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .panel-header h2 {
+            color: #00e5ff;
+            font-size: 15px;
+            font-weight: 600;
+        }
+
+        .panel-close {
+            background: none;
+            border: none;
+            color: rgba(255,255,255,0.6);
+            font-size: 18px;
+            cursor: pointer;
+            padding: 0 4px;
+        }
+
+        .panel-close:hover { color: #ff5252; }
+
+        #analysisContent {
+            padding: 12px 16px;
+            color: #e0e0e0;
+            font-size: 13px;
+        }
+
+        .pipe-info {
+            background: rgba(255, 82, 82, 0.1);
+            border: 1px solid rgba(255, 82, 82, 0.3);
+            border-radius: 6px;
+            padding: 12px;
+            margin-bottom: 14px;
+        }
+
+        .pipe-info h3 {
+            color: #ff5252;
+            margin-bottom: 8px;
+            font-size: 14px;
+        }
+
+        .pipe-info table {
+            width: 100%;
+        }
+
+        .pipe-info td {
+            padding: 3px 0;
+            font-size: 12px;
+        }
+
+        .pipe-info td:first-child {
+            color: rgba(255,255,255,0.5);
+            width: 60px;
+        }
+
+        .analysis-summary {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 14px;
+        }
+
+        .stat-card {
+            flex: 1;
+            text-align: center;
+            padding: 10px 6px;
+            border-radius: 6px;
+            background: rgba(255,255,255,0.05);
+            border: 1px solid rgba(255,255,255,0.1);
+        }
+
+        .stat-card.upstream {
+            border-color: rgba(255, 152, 0, 0.4);
+            background: rgba(255, 152, 0, 0.1);
+        }
+
+        .stat-card.downstream {
+            border-color: rgba(255, 235, 59, 0.4);
+            background: rgba(255, 235, 59, 0.1);
+        }
+
+        .stat-card.total {
+            border-color: rgba(244, 67, 54, 0.4);
+            background: rgba(244, 67, 54, 0.1);
+        }
+
+        .stat-num {
+            display: block;
+            font-size: 22px;
+            font-weight: 700;
+            color: #fff;
+        }
+
+        .stat-label {
+            font-size: 11px;
+            color: rgba(255,255,255,0.6);
+            margin-top: 2px;
+        }
+
+        .valve-list h3 {
+            color: #ff5252;
+            font-size: 14px;
+            margin-bottom: 8px;
+        }
+
+        .valve-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 8px 10px;
+            border-radius: 4px;
+            margin-bottom: 4px;
+            background: rgba(255,255,255,0.03);
+            border: 1px solid rgba(255,255,255,0.08);
+            transition: background 0.2s;
+        }
+
+        .valve-item:hover {
+            background: rgba(255,255,255,0.08);
+        }
+
+        .valve-dir {
+            padding: 2px 8px;
+            border-radius: 3px;
+            font-size: 11px;
+            font-weight: 600;
+        }
+
+        .valve-item.upstream .valve-dir {
+            background: rgba(255, 152, 0, 0.3);
+            color: #ff9800;
+        }
+
+        .valve-item.downstream .valve-dir {
+            background: rgba(255, 235, 59, 0.3);
+            color: #ffeb3b;
+        }
+
+        .valve-name {
+            flex: 1;
+            font-size: 12px;
+        }
+
+        .valve-type {
+            font-size: 11px;
+            color: rgba(255,255,255,0.4);
+        }
+
+        .valve-item button {
+            padding: 3px 8px;
+            border: 1px solid rgba(0, 229, 255, 0.4);
+            background: rgba(0, 229, 255, 0.1);
+            color: #00e5ff;
+            border-radius: 3px;
+            font-size: 11px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .valve-item button:hover {
+            background: rgba(0, 229, 255, 0.3);
+        }
+
+        #legendPanel {
+            position: absolute;
+            bottom: 44px;
+            left: 16px;
+            background: rgba(15, 25, 45, 0.9);
+            border: 1px solid rgba(0, 229, 255, 0.2);
+            border-radius: 6px;
+            padding: 10px 14px;
+            z-index: 998;
+            color: #e0e0e0;
+            font-size: 12px;
+        }
+
+        #legendPanel h4 {
+            color: #00e5ff;
+            margin-bottom: 6px;
+            font-size: 12px;
+        }
+
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 4px;
+        }
+
+        .legend-color {
+            width: 16px;
+            height: 4px;
+            border-radius: 2px;
+        }
+
+        .legend-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+        }
+
+        #toolbar {
+            position: absolute;
+            top: 60px;
+            left: 16px;
+            z-index: 998;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .tool-btn {
+            width: 40px;
+            height: 40px;
+            border-radius: 8px;
+            border: 1px solid rgba(0, 229, 255, 0.3);
+            background: rgba(15, 25, 45, 0.9);
+            color: #00e5ff;
+            font-size: 18px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s;
+        }
+
+        .tool-btn:hover {
+            background: rgba(0, 229, 255, 0.2);
+            border-color: #00e5ff;
+        }
+
+        .tool-btn.active {
+            background: rgba(0, 229, 255, 0.3);
+            border-color: #00e5ff;
+            box-shadow: 0 0 12px rgba(0, 229, 255, 0.4);
+        }
+
+        .tool-btn.water-mode.active {
+            background: rgba(76, 175, 80, 0.3);
+            border-color: #4caf50;
+            box-shadow: 0 0 12px rgba(76, 175, 80, 0.4);
+            color: #4caf50;
+        }
+
+        #timeControlBar {
+            position: absolute;
+            bottom: 40px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 680px;
+            background: rgba(15, 25, 45, 0.95);
+            border: 1px solid rgba(76, 175, 80, 0.4);
+            border-radius: 10px;
+            padding: 12px 18px;
+            z-index: 999;
+            display: none;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+        }
+
+        #timeControlBar.visible {
+            display: block;
+            animation: slideUp 0.3s ease-out;
+        }
+
+        @keyframes slideUp {
+            from { opacity: 0; transform: translate(-50%, 20px); }
+            to { opacity: 1; transform: translate(-50%, 0); }
+        }
+
+        .time-controls {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 8px;
+        }
+
+        .time-btn {
+            width: 34px;
+            height: 34px;
+            border-radius: 6px;
+            border: 1px solid rgba(76, 175, 80, 0.4);
+            background: rgba(76, 175, 80, 0.15);
+            color: #4caf50;
+            font-size: 16px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s;
+        }
+
+        .time-btn:hover {
+            background: rgba(76, 175, 80, 0.3);
+        }
+
+        .time-btn.playing {
+            background: rgba(76, 175, 80, 0.4);
+        }
+
+        .time-display {
+            color: #4caf50;
+            font-family: 'Consolas', monospace;
+            font-size: 14px;
+            min-width: 140px;
+            text-align: center;
+        }
+
+        .time-display .current {
+            font-size: 18px;
+            font-weight: bold;
+        }
+
+        .time-slider {
+            flex: 1;
+            -webkit-appearance: none;
+            height: 6px;
+            border-radius: 3px;
+            background: rgba(255, 255, 255, 0.1);
+            outline: none;
+        }
+
+        .time-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: #4caf50;
+            cursor: pointer;
+            box-shadow: 0 0 8px rgba(76, 175, 80, 0.6);
+            transition: transform 0.2s;
+        }
+
+        .time-slider::-webkit-slider-thumb:hover {
+            transform: scale(1.2);
+        }
+
+        .time-options {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            margin-top: 6px;
+            padding-top: 8px;
+            border-top: 1px solid rgba(255, 255, 255, 0.08);
+        }
+
+        .time-options label {
+            color: rgba(255, 255, 255, 0.6);
+            font-size: 12px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .time-options select {
+            background: rgba(15, 25, 45, 0.8);
+            border: 1px solid rgba(76, 175, 80, 0.3);
+            color: #fff;
+            padding: 3px 6px;
+            border-radius: 4px;
+            font-size: 12px;
+        }
+
+        .time-options input[type="checkbox"] {
+            width: 14px;
+            height: 14px;
+            cursor: pointer;
+            accent-color: #4caf50;
+        }
+
+        #modeIndicator {
+            position: absolute;
+            top: 60px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(76, 175, 80, 0.9);
+            color: #fff;
+            padding: 6px 20px;
+            border-radius: 20px;
+            font-size: 13px;
+            z-index: 998;
+            display: none;
+            box-shadow: 0 2px 10px rgba(76, 175, 80, 0.4);
+        }
+
+        #modeIndicator.visible {
+            display: block;
+            animation: pulse 2s ease-in-out infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { box-shadow: 0 2px 10px rgba(76, 175, 80, 0.4); }
+            50% { box-shadow: 0 2px 20px rgba(76, 175, 80, 0.7); }
+        }
+
+        #heatmapLegend {
+            position: absolute;
+            right: 16px;
+            bottom: 44px;
+            background: rgba(15, 25, 45, 0.9);
+            border: 1px solid rgba(0, 229, 255, 0.2);
+            border-radius: 6px;
+            padding: 10px 14px;
+            z-index: 998;
+            color: #e0e0e0;
+            font-size: 12px;
+            width: 140px;
+            display: none;
+        }
+
+        #heatmapLegend.visible {
+            display: block;
+        }
+
+        #heatmapLegend h4 {
+            color: #4caf50;
+            margin-bottom: 6px;
+            font-size: 12px;
+        }
+
+        .heatmap-gradient {
+            height: 10px;
+            border-radius: 3px;
+            background: linear-gradient(to right, 
+                #2196f3 0%, 
+                #03a9f4 20%, 
+                #4caf50 40%, 
+                #ffeb3b 60%, 
+                #ff9800 80%, 
+                #f44336 100%
+            );
+            margin: 4px 0;
+        }
+
+        .heatmap-labels {
+            display: flex;
+            justify-content: space-between;
+            font-size: 10px;
+            color: rgba(255, 255, 255, 0.5);
+        }
+    </style>
+</head>
+<body>
+    <div id="cesiumContainer"></div>
+
+    <div id="headerBar">
+        <h1>管线爆管分析系统</h1>
+        <span class="header-badge">Pipe Burst Analysis</span>
+    </div>
+
+    <div id="toolbar">
+        <button class="tool-btn active" title="爆管分析模式" id="btnAnalyze">🔍</button>
+        <button class="tool-btn water-mode" title="水流模拟模式" id="btnWaterSim">💧</button>
+        <button class="tool-btn" title="重置场景" id="btnReset">↺</button>
+        <button class="tool-btn" title="地下模式" id="btnUnderground">⬇</button>
+    </div>
+
+    <div id="modeIndicator">💧 水流模拟模式 - 请选择水源阀门</div>
+
+    <div id="timeControlBar">
+        <div class="time-controls">
+            <button class="time-btn" id="btnPlay" title="播放/暂停">▶</button>
+            <button class="time-btn" id="btnRestart" title="重新开始">⏮</button>
+            <div class="time-display">
+                <span class="current" id="timeCurrent">0.0</span> / <span id="timeTotal">0.0</span> s
+            </div>
+            <input type="range" class="time-slider" id="timeSlider" min="0" max="100" step="0.1" value="0">
+        </div>
+        <div class="time-options">
+            <label>
+                流速:
+                <select id="flowSpeed">
+                    <option value="0.5">0.5 m/s</option>
+                    <option value="1.0">1.0 m/s</option>
+                    <option value="1.5" selected>1.5 m/s</option>
+                    <option value="2.0">2.0 m/s</option>
+                    <option value="3.0">3.0 m/s</option>
+                    <option value="5.0">5.0 m/s</option>
+                </select>
+            </label>
+            <label>
+                播放速度:
+                <select id="playSpeed">
+                    <option value="0.5">0.5x</option>
+                    <option value="1.0" selected>1.0x</option>
+                    <option value="2.0">2.0x</option>
+                    <option value="5.0">5.0x</option>
+                </select>
+            </label>
+            <label>
+                <input type="checkbox" id="showHeatmap" checked>
+                3D 热力图
+            </label>
+            <label>
+                <input type="checkbox" id="showRipple" checked>
+                波纹动画
+            </label>
+        </div>
+    </div>
+
+    <div id="analysisPanel">
+        <div class="panel-header">
+            <h2>爆管分析结果</h2>
+            <button class="panel-close" onclick="analyzer.clearHighlights(); analyzer.clearAnalysisResult();">✕</button>
+        </div>
+        <div id="analysisContent"></div>
+    </div>
+
+    <div id="legendPanel">
+        <h4>图例</h4>
+        <div class="legend-item">
+            <div class="legend-color" style="background: #00e5ff;"></div>
+            <span>正常管线</span>
+        </div>
+        <div class="legend-item">
+            <div class="legend-color" style="background: #ff0000;"></div>
+            <span>爆管管线</span>
+        </div>
+        <div class="legend-item">
+            <div class="legend-dot" style="background: #4caf50;"></div>
+            <span>正常阀门</span>
+        </div>
+        <div class="legend-item">
+            <div class="legend-dot" style="background: #ff9800;"></div>
+            <span>上游受影响阀门</span>
+        </div>
+        <div class="legend-item">
+            <div class="legend-dot" style="background: #ffeb3b;"></div>
+            <span>下游受影响阀门</span>
+        </div>
+        <div class="legend-item" style="margin-top:6px; padding-top:6px; border-top:1px solid rgba(255,255,255,0.1);">
+            <div class="legend-dot" style="background: #00bcd4; box-shadow:0 0 8px #00bcd4;"></div>
+            <span>水源阀门</span>
+        </div>
+    </div>
+
+    <div id="heatmapLegend">
+        <h4>🌡️ 压力热力图</h4>
+        <div class="heatmap-gradient"></div>
+        <div class="heatmap-labels">
+            <span>低压</span>
+            <span>高压</span>
+        </div>
+        <div style="margin-top:6px; font-size:10px; color:rgba(255,255,255,0.4);">
+            颜色表示当前压力值
+        </div>
+    </div>
+
+    <div id="statusBar">系统初始化中...</div>
+
+    <script src="app.js"></script>
+    <script>
+        document.getElementById('btnReset').addEventListener('click', () => {
+            if (analyzer) {
+                analyzer.clearHighlights();
+                analyzer.clearAnalysisResult();
+                analyzer.stopWaterSimulation();
+                analyzer.setMode('burst');
+                analyzer.updateStatus('场景已重置 - 点击管线进行爆管分析');
+            }
+        });
+
+        document.getElementById('btnUnderground').addEventListener('click', (e) => {
+            const btn = e.currentTarget;
+            btn.classList.toggle('active');
+            if (analyzer && analyzer.viewer) {
+                const scene = analyzer.viewer.scene;
+                scene.screenSpaceCameraController.enableCollisionDetection = !btn.classList.contains('active');
+                scene.globe.translucency.enabled = btn.classList.contains('active');
+                if (btn.classList.contains('active')) {
+                    scene.globe.translucency.frontFaceAlpha = 0.5;
+                }
+                analyzer.updateStatus(btn.classList.contains('active') ? '地下模式已开启' : '地下模式已关闭');
+            }
+        });
+
+        document.getElementById('btnAnalyze').addEventListener('click', () => {
+            if (analyzer) {
+                analyzer.setMode('burst');
+                document.getElementById('btnAnalyze').classList.add('active');
+                document.getElementById('btnWaterSim').classList.remove('active');
+                document.getElementById('btnWaterSim').classList.remove('water-mode');
+            }
+        });
+
+        document.getElementById('btnWaterSim').addEventListener('click', () => {
+            if (analyzer) {
+                analyzer.setMode('water');
+                document.getElementById('btnAnalyze').classList.remove('active');
+                document.getElementById('btnWaterSim').classList.add('active');
+                document.getElementById('btnWaterSim').classList.add('water-mode');
+            }
+        });
+
+        document.getElementById('btnPlay').addEventListener('click', () => {
+            if (analyzer) {
+                analyzer.togglePlay();
+            }
+        });
+
+        document.getElementById('btnRestart').addEventListener('click', () => {
+            if (analyzer) {
+                analyzer.restartSimulation();
+            }
+        });
+
+        document.getElementById('timeSlider').addEventListener('input', (e) => {
+            if (analyzer) {
+                analyzer.seekTo(parseFloat(e.target.value));
+            }
+        });
+
+        document.getElementById('flowSpeed').addEventListener('change', (e) => {
+            if (analyzer && analyzer.currentSourceValveId) {
+                analyzer.flowSpeed = parseFloat(e.target.value);
+                analyzer.loadWaterSimulation(analyzer.currentSourceValveId);
+            }
+        });
+
+        document.getElementById('playSpeed').addEventListener('change', (e) => {
+            if (analyzer) {
+                analyzer.playSpeed = parseFloat(e.target.value);
+            }
+        });
+
+        document.getElementById('showHeatmap').addEventListener('change', (e) => {
+            if (analyzer) {
+                analyzer.showHeatmap = e.target.checked;
+                document.getElementById('heatmapLegend').classList.toggle('visible', e.target.checked);
+                analyzer.updateVisualization();
+            }
+        });
+
+        document.getElementById('showRipple').addEventListener('change', (e) => {
+            if (analyzer) {
+                analyzer.showRipple = e.target.checked;
+                analyzer.updateVisualization();
+            }
+        });
+    </script>
+</body>
+</html>
